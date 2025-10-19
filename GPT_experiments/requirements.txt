@@ -1,0 +1,8 @@
+tiktoken
+tqdm
+datasets
+transformers
+wandb
+numpy
+# seaborn is optional (used only by main_post*.py for plotting)
+# To install optional plotting dependencies run: pip install seaborn
