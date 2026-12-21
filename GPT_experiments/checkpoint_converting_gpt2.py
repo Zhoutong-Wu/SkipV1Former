@@ -88,6 +88,10 @@ def convert_gpt2_checkpoint_to_skipv1_svd(gpt2_checkpoint, config):
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.q_proj.weight"] = q_weight
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.k_proj.weight"] = k_weight
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.v_proj.weight"] = new_v_weight
+        elif "attn.c_proj.weight" in key and "transformer.h.0" not in key:
+            # The modified W_O for layers after the first was already written by the
+            # c_attn branch above; keep it instead of overwriting with the original.
+            continue
         else:
             skipv1_checkpoint[key] = value
 
@@ -188,6 +192,10 @@ def convert_gpt2_checkpoint_to_skipv1_topk(gpt2_checkpoint, config):
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.q_proj.weight"] = q_weight
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.k_proj.weight"] = k_weight
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.v_proj.weight"] = new_v_weight
+        elif "attn.c_proj.weight" in key and "transformer.h.0" not in key:
+            # The modified W_O for layers after the first was already written by the
+            # c_attn branch above; keep it instead of overwriting with the original.
+            continue
         else:
             skipv1_checkpoint[key] = value
 
@@ -243,6 +251,10 @@ def convert_gpt2_checkpoint_to_skipv1_topk1(gpt2_checkpoint, config):
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.q_proj.weight"] = q_weight
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.k_proj.weight"] = k_weight
             skipv1_checkpoint[f"transformer.h.{layer_idx}.attn.v_proj.weight"] = new_v_weight
+        elif "attn.c_proj.weight" in key and "transformer.h.0" not in key:
+            # The modified W_O for layers after the first was already written by the
+            # c_attn branch above; keep it instead of overwriting with the original.
+            continue
         else:
             skipv1_checkpoint[key] = value
 
@@ -251,7 +263,7 @@ def convert_gpt2_checkpoint_to_skipv1_topk1(gpt2_checkpoint, config):
 
 
 if __name__ == "__main__":
-    import argparse, shutil
+    import argparse
 
     parser = argparse.ArgumentParser(description="Convert GPT-2 checkpoint to SkipV1 format")
     parser.add_argument("--src", required=True, help="Path to source GPT-2 checkpoint directory")
@@ -317,19 +329,20 @@ if __name__ == "__main__":
     dst_ckpt = os.path.join(args.dst, args.ckpt_filename)
     dst_summary = os.path.join(args.dst, args.summary_filename)
 
+    # Optimizer/scheduler states belong to the source MHA model (different parameter
+    # shapes), so they are intentionally dropped: uptraining starts with fresh states.
     final_checkpoint = {
         "model": skipv1_checkpoint,
-        "optimizer": gpt2_checkpoint.get("optimizer", None),
-        "scheduler": gpt2_checkpoint.get("scheduler", None),
-        "itr": gpt2_checkpoint.get("itr", None),
+        "optimizer": None,
+        "scheduler": None,
+        "itr": 0,
     }
     torch.save(final_checkpoint, dst_ckpt)
 
-    if os.path.exists(original_summary_path):
-        shutil.copyfile(original_summary_path, dst_summary)
-    else:
-        with open(dst_summary, "w") as f:
-            json.dump(merged_config, f, indent=4)
+    # Write the merged config (with "model": "skipv1" and the skip-head settings)
+    # so that `main.py --resume_ckpt <dst>` rebuilds the SkipV1 architecture.
+    with open(dst_summary, "w") as f:
+        json.dump(merged_config, f, indent=4)
 
     print(f"Converted checkpoint saved to: {dst_ckpt}")
     print(f"Summary saved to: {dst_summary}")

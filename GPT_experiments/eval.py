@@ -185,7 +185,7 @@ def main(args):
 
     model = distributed_backend.transform_model(model)
     
-    print(f"\Evaluating model={args.model} \n{vars(args)}\n")
+    print(f"\nEvaluating model={args.model} \n{vars(args)}\n")
 
     stats = evaluate(model, data, args.iterations, args.acc_steps, args.batch_size, args.sequence_length, 
                   distributed_backend=distributed_backend,

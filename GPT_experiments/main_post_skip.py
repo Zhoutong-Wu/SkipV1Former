@@ -1,3 +1,8 @@
+"""Attention visualizations for SkipV1Former (paper Appendix C.2, Figs. 13-14).
+
+Loads a trained ``skipv1former`` checkpoint given by --resume_ckpt and saves
+head-head and token-token cosine similarity heatmaps to <results_base_folder>/.
+"""
 import os
 import sys
 import numpy as np
@@ -132,7 +137,17 @@ def main(args, n_batches=1):
     print(f"Num validation tokens: {len(data['val'])}")
     
     
-    model = models.make_model_from_args(args).to(args.device) # todo: take care of initializing the model if args.use_pretrained != 'none'
+    model = models.make_model_from_args(args)
+    if args.resume_ckpt is not None:
+        checkpoint = torch.load(os.path.join(args.resume_ckpt, args.resume_ckpt_filename), map_location='cpu')
+        model.load_state_dict(
+            {x: y for x, y in checkpoint['model'].items() if "attn.bias" not in x and "wpe" not in x},
+            strict=False,
+        )
+        print(f"Loaded checkpoint from {os.path.join(args.resume_ckpt, args.resume_ckpt_filename)}")
+    else:
+        print("WARNING: --resume_ckpt not given, visualizing randomly initialized weights.")
+    model = model.to(args.device)
     model = distributed_backend.transform_model(model)
     
     _orig_fwd_1 = CausalSelfSkipLayerAttention1.forward
@@ -154,8 +169,8 @@ def main(args, n_batches=1):
             q = q.view(B, T, self.n_head, C//self.n_head).transpose(1,2)
             k = k.view(B, T, self.n_head, C//self.n_head).transpose(1,2)
             # (for SkipLayerAttention1, v has full heads; for SkipLayerAttention, v is reduced)
-            v = v.view(B, T, -1, (v.shape[-1]//(getattr(self, 'split_num', self.n_head)))) \
-                    .transpose(1,2)
+            # The head dimension is always C // n_head; infer the number of heads from v's width.
+            v = v.view(B, T, v.shape[-1] // (C // self.n_head), C // self.n_head).transpose(1, 2)
             # apply rotary / positional encodings
             q = pos_emb_closure.adapt_queries(q, start_index=start_index)
             k = pos_emb_closure.adapt_keys(k, start_index=start_index)
@@ -207,7 +222,6 @@ def main(args, n_batches=1):
 
     # Head similarity heatmap for a selected layer (e.g., last layer)
     layer_idx = n_layers - 1
-    layer_idx = 5
     head_attn = (attention_mean[layer_idx] / count).numpy()  # (nh, T, T)
     # Flatten each head to vector
     flat = head_attn.reshape(head_attn.shape[0], -1)  # (nh, T*T)

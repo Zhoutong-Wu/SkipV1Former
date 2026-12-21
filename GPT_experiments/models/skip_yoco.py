@@ -78,11 +78,14 @@ class CausalSelfAttention(nn.Module):
         self.split_embd = self.split_num * (config.n_embd // config.n_head)
 
         self.q_proj = nn.Linear(config.n_embd, config.n_embd, bias=config.bias)
+        self.k_proj = nn.Linear(config.n_embd, config.n_embd, bias=config.bias)
 
-        if layer_idx >= config.n_layer // 2:
-            self.v_proj = nn.Linear(config.n_embd, self.split_embd, bias=config.bias)
-        else:
+        # Layer 0 computes the full Value projection; all deeper layers compute only
+        # the first `split_num` heads and reuse the rest from layer 0 (SkipV1Former).
+        if layer_idx == 0:
             self.v_proj = nn.Linear(config.n_embd, config.n_embd, bias=config.bias)
+        else:
+            self.v_proj = nn.Linear(config.n_embd, self.split_embd, bias=config.bias)
 
         self.c_proj = nn.Linear(config.n_embd, config.n_embd, bias=config.bias)
 
@@ -111,22 +114,23 @@ class CausalSelfAttention(nn.Module):
 
         q = self.q_proj(x)
         if shared_key is not None:
-            k = shared_key 
+            # Layers in the second half reuse the Key of layer L/2 - 1 (YOCO).
+            k = shared_key
         else:
             k = self.k_proj(x)
-            if self.layer_idx == self.config.n_layer // 2:
-                shared_key = k  
+            if self.layer_idx == self.config.n_layer // 2 - 1:
+                shared_key = k
         v = self.v_proj(x)
-        
+
         k = k.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
-        q = q.view(B, T, self.n_head, C // self.n_head).transpose(1, 2) 
-        
-        if self.layer_idx >= self.config.n_layer // 2:
-            v = v.view(B, T, self.split_num, C // self.n_head).transpose(1, 2)
-            v = torch.cat([v, CausalSelfAttention.cache_v], dim=1) 
-        else:
+        q = q.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
+
+        if self.layer_idx == 0:
             v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
-            CausalSelfAttention.cache_v = v[:, self.split_num:, :, :]  
+            CausalSelfAttention.cache_v = v[:, self.split_num:, :, :]
+        else:
+            v = v.view(B, T, self.split_num, C // self.n_head).transpose(1, 2)
+            v = torch.cat([v, CausalSelfAttention.cache_v], dim=1)
 
         q = pos_emb_closure.adapt_queries(q, start_index=start_index)
         if cache_context is not None and self.cache_storage is not None:

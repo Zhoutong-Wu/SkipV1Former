@@ -245,10 +245,6 @@ class Transformer(nn.Module):
         self.apply(init)
 
     
-    def reset_cache(self):
-        """Clear the cache of all layers."""
-        for layer in self.layers:
-            layer.attn.reset_cache()
             
     def forward(self, tokens: torch.Tensor, start_pos: int = 0):
         if self.training:
@@ -268,27 +264,9 @@ class Transformer(nn.Module):
         logits = self.head(h)
         return logits
     
-    def reset_cache(self):
-        """Call before training to clear the cache."""
-        self.k_cache.zero_()
-        self.v_cache.zero_()
     
-    def clear_state(self):
-        self.lm_cache.clear_state()
 
-    def crop_sequence_length(self, sequence_length):
-        # model surgery to decrease the block size if necessary
-        # e.g. we may load the GPT2 pretrained model checkpoint (block size 1024)
-        # but want to use a smaller block size for some smaller, simpler model
-        assert sequence_length <= self.config.sequence_length
-        self.config.sequence_length = sequence_length
-        for block in self.transformer.h:
-            block.attn.bias = block.attn.bias[:,:,:sequence_length,:sequence_length]
 
-    @classmethod
-    def from_pretrained(cls, model_type, override_args=None):
-        # TODO
-        pass
 
     def get_parameter_group_specs(self):
         """
@@ -301,7 +279,6 @@ class Transformer(nn.Module):
         # separate out all parameters to those that will and won't experience regularizing weight decay
         decay = set()
         no_decay = set()
-        theta = set()
         whitelist_weight_modules = (torch.nn.Linear, )
         blacklist_weight_modules = (torch.nn.LayerNorm, RMSNorm, torch.nn.Embedding)
         for mn, m in self.named_modules():
@@ -319,9 +296,6 @@ class Transformer(nn.Module):
                 elif pn.endswith('weight') and isinstance(m, blacklist_weight_modules):
                     # weights of blacklist modules will NOT be weight decayed
                     no_decay.add(fpn)
-                elif pn.endswith('theta1'):
-                    # theta parameters will NOT be weight decayed
-                    theta.add(fpn)
 
         # subtle: 'transformer.wte.weight' and 'lm_head.weight' are tied, so they
         # will appear in the no_decay and decay sets respectively after the above.
@@ -335,7 +309,7 @@ class Transformer(nn.Module):
         # validate that we considered every parameter
         param_dict = {pn: p for pn, p in self.named_parameters()}
         inter_params = decay & no_decay
-        union_params = decay | no_decay | theta
+        union_params = decay | no_decay
         assert len(inter_params) == 0, "parameters %s made it into both decay/no_decay sets!" % (str(inter_params), )
         assert len(param_dict.keys() - union_params) == 0, "parameters %s were not separated into either decay/no_decay set!" \
                                                     % (str(param_dict.keys() - union_params), )
@@ -344,40 +318,8 @@ class Transformer(nn.Module):
         return [
             {"params": sorted(list(decay))},
             {"params": sorted(list(no_decay)), "weight_decay": 0.0},
-            {"params": sorted(list(theta)), "lr": 1.0}  # 默认学习率为1.0，可以在外部调整
         ]
 
-    @torch.no_grad()
-    def generate(self, idx, max_new_tokens, temperature=1.0, top_k=None):
-        """
-        Take a conditioning sequence of indices idx (LongTensor of shape (b,t)) and complete
-        the sequence max_new_tokens times, feeding the predictions back into the model each time.
-        Most likely you'll want to make sure to be in model.eval() mode of operation for this.
-        """
-        for _ in range(max_new_tokens):
-            # if the sequence context is growing too long we must crop it at sequence_length
-            idx_cond = idx if idx.size(1) <= self.config.sequence_length else idx[:, -self.config.sequence_length:]
-            # forward the model to get the logits for the index in the sequence
-            logits = self(idx_cond, get_logits=True)['logits']
-            # pluck the logits at the final step and scale by desired temperature
-            logits = logits[:, -1, :] / temperature
-            # optionally crop the logits to only the top k options
-            if top_k is not None:
-                v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                logits[logits < v[:, [-1]]] = -float('Inf')
-            # apply softmax to convert logits to (normalized) probabilities
-            probs = F.softmax(logits, dim=-1)
-            # sample from the distribution
-            idx_next = torch.multinomial(probs, num_samples=1)
-            # append sampled index to the running sequence and continue
-            idx = torch.cat((idx, idx_next), dim=1)
-
-        return idx
     
-    @torch.no_grad()
-    def generate_from_string(self, in_str, max_new_tokens, temperature=1.0, top_k=None):
-        idx = torch.tensor(self.tokenizer.encode(in_str, allowed_special={"<|endoftext|>"})).view(1,-1).to(self.lm_head.weight.device)
-        out_idx = self.generate(idx, max_new_tokens, temperature, top_k).view(-1).to('cpu').numpy()
-        return self.tokenizer.decode(out_idx)
 
 

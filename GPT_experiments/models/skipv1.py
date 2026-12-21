@@ -13,10 +13,17 @@
 # limitations under the License.
 
 """
-This is a recommended implementation of SkipV1Former.
-Note that this implementation uses a SkipV1 shared-Value scheme: layer 1 stores
-part of the Value projection in the class attribute `first_v`, and subsequent
-layers reuse (concatenate) that stored V to reduce per-layer Value size.
+GPT-2 implementation of SkipV1Former with separate Q/K/V projections.
+
+Layer 0 computes the full Value projection and caches its second half in
+``CausalSelfAttention.first_v``; every deeper layer computes only the first
+``split_num = n_head - num_skip_head`` Value heads and concatenates the cached
+first-layer heads. The parameter names (``q_proj`` / ``k_proj`` / ``v_proj`` /
+``c_proj``) match the converted checkpoints produced by
+``checkpoint_converting_gpt2.py`` for uptraining.
+
+The fused-QKV variant used by the attention-visualization scripts is
+implemented in ``models/skipv1former.py``.
 
 Full definition of a GPT Language Model, all of it in this single file.
 References:
@@ -122,11 +129,15 @@ class CausalSelfAttention(nn.Module):
 
 
         if self.layer_idx >= 1:
+            # Layers after the first compute only the first `split_num` Value heads
+            # and reuse the remaining heads from the first layer.
             v = v.view(B, T, self.split_num, C // self.n_head).transpose(1, 2)  # (B, nh, T, hs)
-            v = torch.cat([v, CausalSelfAttention.first_v], dim=1) 
-        elif self.layer_idx == 1:
+            v = torch.cat([v, CausalSelfAttention.first_v], dim=1)
+        elif self.layer_idx == 0:
+            # First layer (layer_idx == 0) computes the full Value and caches its
+            # second half for all deeper layers.
             v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)  # (B, nh, T, hs)
-            CausalSelfAttention.first_v = v[:, self.split_num:, :, :]  
+            CausalSelfAttention.first_v = v[:, self.split_num:, :, :]
         else:
             v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)
 

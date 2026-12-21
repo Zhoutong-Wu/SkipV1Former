@@ -415,22 +415,22 @@ class GPTBase(nn.Module):
         Most likely you'll want to make sure to be in model.eval() mode of operation for this.
         
         Args:
-            idx: 初始输入序列，形状为 (batch_size, sequence_length) 的 LongTensor。
-            max_new_tokens: 要生成的新 token 数量。
-            temperature: 控制生成的随机性。
-            top_k: 限制采样范围，仅从概率最高的 top_k 个 token 中采样。
-            mask: 可选的注意力掩码。
+            idx: initial token sequence, LongTensor of shape (batch_size, sequence_length).
+            max_new_tokens: number of new tokens to generate.
+            temperature: sampling temperature.
+            top_k: if set, only sample from the top-k most likely tokens.
+            mask: optional attention mask.
 
         Returns:
-            包含初始输入和生成的新 token 的完整序列。
+            The full sequence containing the initial input and the generated tokens.
         """
-        # 初始化缓存上下文
+        # initialize cache context
         cache_context = None
         for _ in range(max_new_tokens):
             # if the sequence context is growing too long we must crop it at sequence_length
             idx_cond = idx if idx.size(1) <= self.config.sequence_length else idx[:, -self.config.sequence_length:]
             
-            # 动态调整 mask 的大小
+            # dynamically adjust the mask to the current context length
             if mask is not None:
                 mask = mask[:, :, -idx_cond.size(1):]
             

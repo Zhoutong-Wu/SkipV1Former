@@ -140,16 +140,15 @@ def main(args):
         # checkpoint = torch.load(args.resume_ckpt, map_location=args.device)
         checkpoint = torch.load(os.path.join(args.resume_ckpt, args.resume_ckpt_filename), map_location=args.device)
         model.load_state_dict({x: y for x, y in checkpoint['model'].items() if "attn.bias" not in x and "wpe" not in x}, strict=False)
-        opt.load_state_dict(checkpoint['optimizer'])
-        if scheduler is not None and 'scheduler' in checkpoint:
+        # Converted checkpoints (for uptraining) carry no optimizer/scheduler state.
+        if checkpoint.get('optimizer') is not None:
+            opt.load_state_dict(checkpoint['optimizer'])
+        if scheduler is not None and checkpoint.get('scheduler') is not None:
             scheduler.load_state_dict(checkpoint['scheduler'])
-        start_itr = checkpoint['itr']
+        start_itr = checkpoint.get('itr') or 0
         print(f"Resumed training from checkpoint {args.resume_ckpt} at iteration {start_itr}")
 
-    if 'base' in args.model or 'mc' in args.model or True: # all train functions have the same interfacei
-        train = train_base
-    else:
-        raise NotImplementedError(f"No training method implemented for model type '{args.model}'.")
+    train = train_base
 
     print(f"\nTraining model={args.model} \n{vars(args)}\n")
 

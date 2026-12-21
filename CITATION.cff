@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper below."
+title: "Improving Model Representation and Reducing KV Cache via Skip Connections with First Value Heads"
+authors:
+  - family-names: Wu
+    given-names: Zhoutong
+  - family-names: Zhang
+    given-names: Yuan
+  - family-names: Dong
+    given-names: Yiming
+  - family-names: Zhang
+    given-names: Chenheng
+  - family-names: Fang
+    given-names: Cong
+  - family-names: Yuan
+    given-names: Kun
+  - family-names: Lin
+    given-names: Zhouchen
+year: 2025
+repository-code: "https://github.com/Zhoutong-Wu/SkipV1Former"
+abstract: >-
+  SkipV1Former is a Transformer variant that reuses the second half of the first
+  layer's Value heads in every deeper layer via skip connections, improving model
+  representation while reducing Value projections and KV cache by nearly 50% / 25%.
+license: Apache-2.0

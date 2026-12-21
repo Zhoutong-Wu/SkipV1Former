@@ -1,3 +1,8 @@
+"""Attention visualizations for the baseline MHA GPT-2 model (paper Appendix C.2, Figs. 13-14).
+
+Loads a trained checkpoint given by --resume_ckpt and saves head-head and
+token-token cosine similarity heatmaps to <results_base_folder>/.
+"""
 import os
 import sys
 import numpy as np
@@ -145,7 +150,17 @@ def main(args, n_batches=1):
     print(f"Num validation tokens: {len(data['val'])}")
     
     
-    model = models.make_model_from_args(args).to(args.device) # todo: take care of initializing the model if args.use_pretrained != 'none'
+    model = models.make_model_from_args(args)
+    if args.resume_ckpt is not None:
+        checkpoint = torch.load(os.path.join(args.resume_ckpt, args.resume_ckpt_filename), map_location='cpu')
+        model.load_state_dict(
+            {x: y for x, y in checkpoint['model'].items() if "attn.bias" not in x and "wpe" not in x},
+            strict=False,
+        )
+        print(f"Loaded checkpoint from {os.path.join(args.resume_ckpt, args.resume_ckpt_filename)}")
+    else:
+        print("WARNING: --resume_ckpt not given, visualizing randomly initialized weights.")
+    model = model.to(args.device)
     model = distributed_backend.transform_model(model)
     
     orig_forward = CausalSelfAttention.forward
@@ -182,7 +197,6 @@ def main(args, n_batches=1):
 
     # Head similarity heatmap for a selected layer (e.g., last layer)
     layer_idx = n_layers - 1
-    layer_idx = 5
     head_attn = (attention_mean[layer_idx] / count).numpy()  # (nh, T, T)
     # Flatten each head to vector
     flat = head_attn.reshape(head_attn.shape[0], -1)  # (nh, T*T)

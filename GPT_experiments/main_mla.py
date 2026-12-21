@@ -28,18 +28,26 @@ import config
 import models
 from data.utils import get_dataset, prepare_dataset
 from optim.train_mla import train_base
-#from models.base_mla import ModelArgs, Transformer
-# from models.skip_mla import ModelArgs, Transformer
-from models.base_gqa import ModelArgs, Transformer
-#from models.skip_gqa import ModelArgs, Transformer
-# from models.base_llama import ModelArgs, Transformer
-# from models.skip_llama import ModelArgs, Transformer
+from models import base_gqa, skip_gqa, base_mla, skip_mla, base_llama, skip_llama
 import distributed
+
+# Architectures for the GQA / MLA / LLaMA-style GPT experiments on OpenWebText2
+# (paper Table 2 and Appendix B.2).
+ARCHS = {
+    "base_gqa": base_gqa,
+    "skip_gqa": skip_gqa,
+    "base_mla": base_mla,
+    "skip_mla": skip_mla,
+    "base_llama": base_llama,
+    "skip_llama": skip_llama,
+}
 
 def get_args():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument('--config_format', default='base', choices=config.registered_formats())
     parser.add_argument('--resume_ckpt', type=str, default=None, help="Path to the checkpoint to resume training from")
+    parser.add_argument('--arch', default='base_gqa', choices=sorted(ARCHS),
+                        help="Model architecture: GQA / MLA / LLaMA-style, with or without SkipV1Former.")
 
 
     args, rem_args = parser.parse_known_args()
@@ -58,7 +66,13 @@ def get_args():
             if k not in ["device", "dtype", "resume_ckpt"]: 
                setattr(args, k, v)
 
-    return config.parse_args_with_format(format=args.config_format, base_parser=parser, args=rem_args, namespace=args)
+    if not hasattr(args, "model"):
+        # Let config.parse_args build the experiment name from the chosen architecture.
+        args.model = args.arch
+
+    parsed = config.parse_args_with_format(format=args.config_format, base_parser=parser, args=rem_args, namespace=args)
+    parsed.model = parsed.arch
+    return parsed
 
     
 def main(args): 
@@ -86,14 +100,13 @@ def main(args):
     print(f"Num training tokens: {len(data['train'])}")
     print(f"Num validation tokens: {len(data['val'])}")
     
-    model_args = ModelArgs()
-    model = Transformer(model_args).to(args.device)
+    arch_module = ARCHS[args.arch]
+    args.model = args.arch  # used for the experiment/checkpoint path
+    model = arch_module.Transformer(arch_module.ModelArgs()).to(args.device)
     model = distributed_backend.transform_model(model)
     
     group_specs = distributed_backend.get_raw_model(model).get_parameter_group_specs()
     for group in group_specs:
-        if "lr" in group and group["lr"] == 1.0: 
-            group["lr"] = args.lr * 1  # Adjust the lr for theta parameters if needed
         if "weight_decay" not in group:
             group["weight_decay"] = args.weight_decay
     param_name_mapping = {p_name: p for p_name, p in model.named_parameters()}
@@ -149,34 +162,7 @@ def main(args):
         model.load_state_dict({x: y for x, y in checkpoint['model'].items() if "attn.bias" not in x and "wpe" not in x}, strict=False)
         print(f"Resumed training from checkpoint {args.resume_ckpt}")
 
-        if args.opt == 'adamw':
-            use_fused = (device_type == 'cuda') and ('fused' in inspect.signature(torch.optim.AdamW).parameters)
-            opt = torch.optim.AdamW(group_specs, lr=args.lr, betas=(args.beta1, args.beta2),
-                                    weight_decay=args.weight_decay, fused=use_fused)
-        else:
-            opt = torch.optim.SGD(group_specs, lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
-        
-        if args.scheduler != 'none':
-            if args.scheduler in ['cos', 'linear']:
-                scheduler = torch.optim.lr_scheduler.OneCycleLR(
-                    optimizer=opt,
-                    max_lr=args.lr,
-                    total_steps=args.iterations,
-                    pct_start=args.warmup_percent,
-                    anneal_strategy=args.scheduler,
-                    cycle_momentum=False,
-                    div_factor=1e2,
-                    final_div_factor=.1
-                )
-            else:
-                raise NotImplementedError(f"Unknown scheduler type: {args.scheduler}.")
-        else:
-            scheduler = None
-
-    if 'base' in args.model or 'mc' in args.model or True: # all train functions have the same interfacei
-        train = train_base
-    else:
-        raise NotImplementedError(f"No training method implemented for model type '{args.model}'.")
+    train = train_base
 
     print(f"\nTraining model={args.model} \n{vars(args)}\n")
 

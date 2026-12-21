@@ -32,47 +32,50 @@ def none_or_float(value):
         return None
     return float(value)
 
+# GPT-2 model size presets (paper Table 3). The effective batch size
+# (batch_size * acc_steps) is 120 for every preset.
+MODEL_SIZE_PRESETS = {
+    "125m": dict(batch_size=30, acc_steps=4, n_head=12, n_layer=12, num_skip_head=6,  n_embd=768,  lr=1e-3),
+    "200m": dict(batch_size=30, acc_steps=4, n_head=16, n_layer=12, num_skip_head=8,  n_embd=1024, lr=1e-3),
+    "355m": dict(batch_size=20, acc_steps=6, n_head=16, n_layer=24, num_skip_head=8,  n_embd=1024, lr=1e-3),
+    "550m": dict(batch_size=15, acc_steps=8, n_head=20, n_layer=28, num_skip_head=10, n_embd=1200, lr=6e-4),
+}
+
+
+def _get_opt(args, name, default=None):
+    """Read the value of --<name> from a list of CLI args without parsing them."""
+    value = default
+    for i, a in enumerate(args):
+        if a == f"--{name}" and i + 1 < len(args):
+            value = args[i + 1]
+        elif a.startswith(f"--{name}="):
+            value = a.split("=", 1)[1]
+    return value
+
+
 def parse_args(base_parser, args, namespace):
     parser = base_parser
+
+    # Model size preset (overridable by explicit CLI flags such as --n_layer).
+    model_size = _get_opt(args, "model_size", "125m")
+    if model_size not in MODEL_SIZE_PRESETS:
+        raise ValueError(f"Unknown --model_size '{model_size}', choose from {sorted(MODEL_SIZE_PRESETS)}")
+    preset = MODEL_SIZE_PRESETS[model_size]
+
     # General training params
-    
-    # GPT2-S
-    parser.add_argument('--batch_size', default=30, type=int)
-    parser.add_argument('--acc_steps', default=4, type=int)
-    parser.add_argument('--n_head', default=12, type=int)
-    parser.add_argument('--n_layer', default=12, type=int) # depths in att + ff blocks
-    parser.add_argument('--num_skip_head', default=6, type=int)
-    parser.add_argument('--n_embd', default=768, type=int) # embedding size / hidden size ... 
-    
-    # # GPT2-200M
-    # parser.add_argument('--batch_size', default=30, type=int)
-    # parser.add_argument('--acc_steps', default=4, type=int)
-    # parser.add_argument('--n_head', default=16, type=int)
-    # parser.add_argument('--n_layer', default=12, type=int) # depths in att + ff blocks
-    # parser.add_argument('--num_skip_head', default=8, type=int)
-    # parser.add_argument('--n_embd', default=1024, type=int) # embedding size / hidden size ... 
-    
-    # # GPT2-M
-    # parser.add_argument('--batch_size', default=20, type=int)
-    # parser.add_argument('--acc_steps', default=6, type=int)
-    # parser.add_argument('--n_head', default=16, type=int)
-    # parser.add_argument('--n_layer', default=24, type=int) # depths in att + ff blocks
-    # parser.add_argument('--num_skip_head', default=8, type=int)
-    # parser.add_argument('--n_embd', default=1024, type=int) # embedding size / hidden size ... 
-    
-    # # GPT2-550M
-    # parser.add_argument('--batch_size', default=15, type=int)
-    # parser.add_argument('--acc_steps', default=8, type=int)
-    # parser.add_argument('--n_head', default=20, type=int)
-    # parser.add_argument('--n_layer', default=28, type=int) # depths in att + ff blocks
-    # parser.add_argument('--num_skip_head', default=10, type=int)
-    # parser.add_argument('--n_embd', default=1200, type=int) # embedding size / hidden size ... 
-    
+    parser.add_argument('--model_size', default='125m', choices=sorted(MODEL_SIZE_PRESETS),
+                        help="GPT-2 size preset from Table 3 of the paper.")
+    parser.add_argument('--batch_size', default=preset['batch_size'], type=int)
+    parser.add_argument('--acc_steps', default=preset['acc_steps'], type=int)
+    parser.add_argument('--n_head', default=preset['n_head'], type=int)
+    parser.add_argument('--n_layer', default=preset['n_layer'], type=int) # depths in att + ff blocks
+    parser.add_argument('--num_skip_head', default=preset['num_skip_head'], type=int)
+    parser.add_argument('--n_embd', default=preset['n_embd'], type=int) # embedding size / hidden size ...
 
     parser.add_argument('--seed', default=2, type=int)
     parser.add_argument('--device', default='cuda:0', type=str)
     parser.add_argument('--iterations', default=40000, type=int)
-    parser.add_argument('--lr', default=1e-3, type=float)
+    parser.add_argument('--lr', default=preset['lr'], type=float)
     parser.add_argument('--warmup_percent', default=0.1, type=float)
     parser.add_argument('--weight_decay', default=1e-1, type=float)
     parser.add_argument('--beta1', default=0.9, type=float)

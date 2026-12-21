@@ -48,6 +48,10 @@ checkpoints/
 wandb/
 *.log
 
+# Experiment outputs
+exps/
+results/
+
 # Datasets
 data/datasets/
 *.tar

@@ -13,8 +13,17 @@
 # limitations under the License.
 
 """
-This is a preliminary implementation of SkipV1Former. 
-To fully reproduce the results, we recommend using this implementation.
+GPT-2 implementation of SkipV1Former (fused-QKV variant).
+
+Layer 1 computes the full Value projection and caches the Value heads at
+indices ``split_num:`` (the second half when ``num_skip_head = n_head / 2``).
+Every deeper layer computes only the first ``split_num`` Value heads and
+concatenates the cached first-layer heads, which halves the W_V projection
+from layer 2 onward and removes ~25% of the KV cache.
+
+The equivalent variant with separate Q/K/V projections (whose state-dict keys
+match the checkpoints produced by ``checkpoint_converting_gpt2.py`` for
+uptraining) is implemented in ``models/skipv1.py``.
 
 Full definition of a GPT Language Model, all of it in this single file.
 References:
@@ -452,7 +461,6 @@ class GPTBase(nn.Module):
         # separate out all parameters to those that will and won't experience regularizing weight decay
         decay = set()
         no_decay = set()
-        theta = set()
         whitelist_weight_modules = (torch.nn.Linear, )
         blacklist_weight_modules = (torch.nn.LayerNorm, LayerNorm, torch.nn.Embedding)
         for mn, m in self.named_modules():
@@ -470,9 +478,6 @@ class GPTBase(nn.Module):
                 elif pn.endswith('weight') and isinstance(m, blacklist_weight_modules):
                     # weights of blacklist modules will NOT be weight decayed
                     no_decay.add(fpn)
-                elif pn.endswith('theta1'):
-                    # theta parameters will NOT be weight decayed
-                    theta.add(fpn)
 
         # subtle: 'transformer.wte.weight' and 'lm_head.weight' are tied, so they
         # will appear in the no_decay and decay sets respectively after the above.
@@ -485,7 +490,7 @@ class GPTBase(nn.Module):
         # validate that we considered every parameter
         param_dict = {pn: p for pn, p in self.named_parameters()}
         inter_params = decay & no_decay
-        union_params = decay | no_decay | theta
+        union_params = decay | no_decay
         assert len(inter_params) == 0, "parameters %s made it into both decay/no_decay sets!" % (str(inter_params), )
         assert len(param_dict.keys() - union_params) == 0, "parameters %s were not separated into either decay/no_decay set!" \
                                                     % (str(param_dict.keys() - union_params), )
@@ -494,7 +499,6 @@ class GPTBase(nn.Module):
         return [
             {"params": sorted(list(decay))},
             {"params": sorted(list(no_decay)), "weight_decay": 0.0},
-            {"params": sorted(list(theta)), "lr": 1.0}  # 默认学习率为1.0，可以在外部调整
         ]
 
     @torch.no_grad()
